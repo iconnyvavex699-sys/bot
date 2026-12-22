@@ -1,67 +1,59 @@
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys');
 const pino = require('pino');
-const qrcode = require('qrcode-terminal');
 
-const ADMIN = '255699257505';
-const VIP = ['255699387929', '255740778976', '255655495572'];
-const ALLOWED = new Set([ADMIN, ...VIP]);
+const PHONE_NUMBER = '255699257505';
 
-async function start() {
-    const { state, saveCreds } = await useMultiFileAuthState('session');
+async function startBot() {
+    const { state, saveCreds } = await useMultiFileAuthState('auth_info');
     const sock = makeWASocket({
-        logger: pino({ level: 'silent' }),
         auth: state,
-        browser: ['Bot Mpya', 'Chrome', '1.0'],
-        syncFullHistory: false,
+        logger: pino({ level: 'silent' }),
+        printQRInTerminal: false,
+        browser: ['Castor Bot', 'Chrome', '1.0']
     });
+
     sock.ev.on('creds.update', saveCreds);
 
-    sock.ev.on('messages.upsert', async ({ messages }) => {
-        for (const msg of messages) {
-            if (msg.key.remoteJid === 'status@broadcast') {
-                try {
-                    await sock.readMessages([msg.key]);
-                    await new Promise(r => setTimeout(r, 8000));
-                    const emojis = ['🩷','💛','💚','🩵','🔥','✌️'];
-                    const emoji = emojis[Math.floor(Math.random() * emojis.length)];
-                    await sock.sendMessage(msg.key.remoteJid, { react: { text: emoji, key: msg.key } });
-                    console.log('Status viewed + liked: ' + emoji);
-                } catch (e) {}
-                continue;
+    if (!sock.authState.creds.registered) {
+        setTimeout(async () => {
+            try {
+                const code = await sock.requestPairingCode(PHONE_NUMBER);
+                console.log('====================================');
+                console.log('PAIRING CODE YAKO: ' + code);
+                console.log('Ingiza hii code kwenye WhatsApp > Linked Devices > Link with phone number');
+                console.log('====================================');
+            } catch (e) {
+                console.log('Imeshindwa kupata pairing code:', e.message);
             }
-            if (!msg.message || msg.key.fromMe) continue;
-            const sender = msg.key.remoteJid.replace('@s.whatsapp.net','');
-            const text = (msg.message.conversation || msg.message.extendedTextMessage?.text || '').toLowerCase();
-            const reply = (txt) => sock.sendMessage(msg.key.remoteJid, { text: txt });
+        }, 3000);
+    }
 
-            if (text === '.add') {
-                if (ALLOWED.has(sender)) {
-                    await reply('✅ Wewe ni VIP, umeshaongezwa. Karibu!');
-                } else {
-                    await reply('Karibu! Lipa 3000 TZS kupitia Airtel Money: 0699257505. Baada ya kulipa tuma screenshot hapa, admin atakuthibitisha.');
-                }
-            }
-            if (text.startsWith('.approve ') && sender === ADMIN) {
-                const num = text.split(' ')[1].replace(/[^0-9]/g,'');
-                ALLOWED.add(num);
-                await reply('✅ Namba ' + num + ' imeongezwa.');
-            }
-            if (text === '.menu') {
-                await reply('BOT MENU\n\n.add - Kujiunga (3000)\n.menu - Menu');
-            }
-        }
-    });
-
-    sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
-        if (qr) {
-            console.log('SCAN HII QR:');
-            qrcode.generate(qr, { small: true });
-        }
+    sock.ev.on('connection.update', (update) => {
+        const { connection, lastDisconnect } = update;
         if (connection === 'close') {
             const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-            console.log('Imekatika, inajaribu tena...');
-            if (shouldReconnect) start();
-        } else if (connection === 'open') { console.log('BOT IMEWAKA!'); }
+            console.log('Connection closed, reconnecting:', shouldReconnect);
+            if (shouldReconnect) startBot();
+        } else if (connection === 'open') {
+            console.log('BOT IMEUNGANISHWA! Castor Bot iko online!');
+        }
+    });
+
+    sock.ev.on('messages.upsert', async ({ messages }) => {
+        const msg = messages[0];
+        if (!msg.message || msg.key.fromMe) return;
+        const from = msg.key.remoteJid;
+        const text = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
+        const cmd = text.trim().toLowerCase();
+
+        if (cmd === '.menu' || cmd === 'menu' || cmd === '.help') {
+            await sock.sendMessage(from, { text: 'CASTOR BOT\n\n.menu - Onyesha menu\n.ping - Angalia kama bot iko hai\n.owner - Mmiliki wa bot\n\nBot iko online!' });
+        } else if (cmd === '.ping') {
+            await sock.sendMessage(from, { text: 'Pong! Bot iko hai!' });
+        } else if (cmd === '.owner') {
+            await sock.sendMessage(from, { text: 'Owner: Castor Kisweswe\n255699257505' });
+        }
     });
 }
-start();
+
+startBot();
